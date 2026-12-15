@@ -1171,7 +1171,9 @@ await test("Info pages follow the features: Privacy covers every outside service
     email_signups: "If you sign up for email", city_requests: "cities you ask us to add", city_events: "events you suggest",
     claims: "anonymous ID", profiles: "name, profile photo", reviews: "your takes"   // reviews: retired June feature, no new rows
   };
-  const sqlFiles = ["supabase/schema.sql", ...(await readdir("supabase/migrations")).map(f => join("supabase/migrations", f))];
+  // Migrations first, so a table keeps the dated migration that created it even once the schema snapshot has it too;
+  // schema.sql last, for tables that were only ever made by hand.
+  const sqlFiles = [...(await readdir("supabase/migrations")).map(f => join("supabase/migrations", f)), "supabase/schema.sql"];
   const userTables = new Map();
   for (const f of sqlFiles) {
     const sql = await readFile(f, "utf8");
@@ -1186,6 +1188,7 @@ await test("Info pages follow the features: Privacy covers every outside service
   // Privacy must be dated on or after the newest migration that adds such a table.
   const upd = Date.parse((privacy.match(/Last updated ([A-Z][a-z]+ \d{1,2}, \d{4})/) || [])[1]);
   const newest = Math.max(...[...userTables.values()].map(f => (f.match(/(\d{8})\d{6}_/) || [])[1]).filter(Boolean).map(d => Date.parse(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`)));
+  assert(Number.isFinite(newest), "no migration found that creates a table storing user data; the date check has nothing to compare");
   assert(upd && upd >= newest, `Privacy "Last updated" is older than the newest table that stores user data (${new Date(newest).toISOString().slice(0, 10)})`);
   // 3. Wording retired with the "Where would you take a friend?" hook (Nov 2026), and the founding-local rule.
   const RETIRED = [/what (do )?(tourists|visitors) (get|keep getting) wrong/i, /tell visitors what they get wrong/i, /local take on every city/i,
