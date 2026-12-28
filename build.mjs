@@ -462,13 +462,26 @@ function articleLd(city, theme, takes, url, cfg, image) {
    3–7 with no clicks. The snippet now answers the question (best months, months
    to avoid) instead of a generic line, and "by locals" is only claimed when
    locals have actually posted. */
+/* The year in search titles is the year people are planning for. From Dec 15
+   the titles already say next year: searches for "best time to visit <city>"
+   in late December are for next year's trips, and a page built in December
+   then doesn't say last year's number all January if nothing rebuilds it
+   (Dec 2026: the live titles said "(2026)" with no deploy scheduled after
+   Jan 1). tests/static.mjs checks the same rule. */
+function titleYear(now = new Date()) {
+  const y = now.getFullYear();
+  return now.getMonth() === 11 && now.getDate() >= 15 ? y + 1 : y;
+}
 function pageTitle(t, theme, city, takes, events) {
-  const yr = new Date().getFullYear();
+  const yr = titleYear();
   // Nov 2026: the searches reaching these pages are "<city> weather",
   // "average temps in <city> by month"; the page now carries NOAA's monthly
   // averages, so the title leads with what people type.
   if (theme === "worst_times" && CLIMATE[city.slug])
-    return `${city.name} weather by month & worst time to visit (${yr})`;
+    // Dec 2026: "best time to visit atlanta" brought 11 impressions at
+    // position ~55 to a page whose title only said "worst"; best-time searches
+    // are the larger demand, and the page already names the best months.
+    return `${city.name} weather by month: best & worst time to visit (${yr})`;
   if (theme === "worst_times" && events.length)
     return `Worst time to visit ${city.name}: month-by-month guide (${yr})`;
   return `${t.title(city.name)} (${yr})${takes.length ? " — by locals" : ""}`;
@@ -505,9 +518,27 @@ function climateHtml(city) {
 <p class="src">Averages for 1991–2020 at ${esc(c.station_label)}, from NOAA's U.S. Climate Normals. Not a forecast. Rainy days = days with at least 0.1 in.</p></section>`;
 }
 
+/* Weather by month in nearby cities (worst-times pages only).
+   Search Console (Nov 2026): the worst-times pages hold almost all of the
+   site's impressions, but each one linked only to its own city's pages. These
+   links let Google and readers move between the weather pages (Fort Lauderdale
+   -> Miami, Naples...). Same nearby rule as the city pages (same state, then
+   distance), limited to cities that have NOAA data. Pre-rendered; article.html
+   keeps it across hydration. */
+function nearbyWeatherHtml(list) {
+  const withData = list.filter(c => CLIMATE[c.slug] && Array.isArray(CLIMATE[c.slug].months) && CLIMATE[c.slug].months.length === 12);
+  if (!withData.length) return "";
+  return `<nav class="nearby" id="tv-nearby-weather" aria-labelledby="nw-h"><h2 id="nw-h">Weather by month nearby</h2><div class="nearby-list">${
+    withData.map(c => {
+      const highs = CLIMATE[c.slug].months.map(m => m[0]);
+      return `<a href="/${esc(c.slug)}/worst-times-to-visit/">${esc(c.name)}<span>highs ${Math.min(...highs)}–${Math.max(...highs)}°F</span></a>`;
+    }).join("")
+  }</div></nav>`;
+}
+
 /* ---------------- article body ---------------- */
 
-function articleBody(city, theme, takes, events) {
+function articleBody(city, theme, takes, events, nearby = []) {
   const t = THEMES[theme];
   const list = takes
     .slice()
@@ -549,7 +580,8 @@ ${cal}
 ${clim}
 <nav class="chips" aria-label="Show"><a class="chip" href="/${esc(city.slug)}/" aria-pressed="false">Everything</a>${Object.keys(THEMES).map(k =>
   `<a class="chip" href="/${esc(city.slug)}/${THEMES[k].slug}/" aria-pressed="${k === theme}">${esc(THEMES[k].chip)}</a>`).join("")}</nav>
-${entries}`;
+${entries}
+${theme === "worst_times" ? nearbyWeatherHtml(nearby) : ""}`;
 }
 
 // Without these, every city and article page is orphaned: the home page and
@@ -978,6 +1010,15 @@ function heroImg(city, { short = false, band = false } = {}) {
 
 /* ---------------- minify ---------------- */
 
+// Page scripts build links in template literals (`<a href="${routes.city(slug)}">`).
+// Some crawlers read scripts as if they were HTML and fetch "/${o.slug}/" as a real
+// address: most of the site log's 404s (Nov-Dec 2026). \x3d is "=" to JavaScript,
+// so the page gets the same link, but the source no longer reads as one.
+// `.href="…"` (an assignment, not markup) is left alone.
+function hideTemplateLinks(code) {
+  return code.replace(/(?<![.\w-])(href|src|action)=(?=(["'])(?:(?!\2)[^\s`])*?\$\{)/g, "$1\\x3d");
+}
+
 async function minifyHtml(html, label) {
   // Self-hosted fonts go in before comments are stripped (the marker is a comment).
   html = html.replace("<!--fonts-->", () => FONT_HEAD);
@@ -994,7 +1035,7 @@ async function minifyHtml(html, label) {
     // a variable renamed to $ followed by &&), and String.replace treats that
     // as "insert the whole match" — which silently re-injects the original
     // <script> block after the minified one and breaks the page.
-    const scriptOut = `<script${attrs}>${r.code.trim()}</script>`;
+    const scriptOut = `<script${attrs}>${hideTemplateLinks(r.code.trim())}</script>`;
     out = out.replace(full, () => scriptOut);
   }
   for (const m of [...out.matchAll(/<style([^>]*)>([\s\S]*?)<\/style>/g)]) {
@@ -1344,7 +1385,7 @@ for (const city of cities) {
         takes.length
           ? `“${[...takes].sort((a, b) => (b.ups - b.downs) - (a.ups - a.downs))[0].title}” and ${takes.length > 1 ? `${takes.length - 1} more` : "more"} from locals. True or nope?`
           : t.desc(city.name)),
-      body: articleBody(city, theme, takes, cityEvents),
+      body: articleBody(city, theme, takes, cityEvents, nearbyCities(city, cities, 6).filter(c => CLIMATE[c.slug]).slice(0, 4)),
       preloadImage: heroSources(city, { short: true }),
       jsonLd: articleLd(city, theme, takes, `${SITE}/${city.slug}/${t.slug}/`, t, photo(city.slug)),
       noindex: !hasContent

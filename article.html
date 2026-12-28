@@ -186,6 +186,8 @@
   const HERO_HTML = (function () { const el = document.getElementById("tv-hero"); return el ? el.outerHTML : ""; })();
   // Pre-rendered NOAA weather table (build.mjs climateHtml): static data, kept as is.
   const CLIMATE_HTML = (function () { const el = document.getElementById("tv-climate"); return el ? el.outerHTML : ""; })();
+  // Pre-rendered links to nearby cities' weather pages (build.mjs nearbyWeatherHtml).
+  const NEARBY_WEATHER_HTML = (function () { const el = document.getElementById("tv-nearby-weather"); return el ? el.outerHTML : ""; })();
   let EVENTS = [], SEL_MONTH = new Date().getMonth() + 1, evEgIx = 0;
 
   // Deliberately generic. Naming one city's festival on another city's page
@@ -257,6 +259,7 @@
         </div>
         ${addCard()}
       </section>
+      ${THEME === "worst_times" ? NEARBY_WEATHER_HTML : ""}
       ${T2.stay22MapHtml(CITY, PLACEMENT + "_map", THEME === "worst_times" ? `Planning around it? Hotels in ${CITY.name}` : THEME === "what_not_to_do" ? `Staying in ${CITY.name}? Compare hotels` : "")}`;
 
     $("#entries").addEventListener("click", async e => {

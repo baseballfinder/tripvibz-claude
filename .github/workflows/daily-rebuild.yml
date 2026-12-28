@@ -1,0 +1,46 @@
+# Rebuilds the live site once a day, so the pre-rendered pages catch up with
+# the database without waiting for the next merge.
+#
+# Why (Nov 2026): build.mjs writes takes, top-3 picks, counts, the sitemap's
+# dates and the year in the search titles ("…worst time to visit (2026)") into
+# the HTML at build time. Pages only rebuild on a merge, and there is no
+# database webhook on posts (README "Keeping pages fresh"), so a new take stays
+# out of the HTML Google reads until someone merges something, and on Jan 1 the
+# titles keep saying 2026 until then.
+#
+# Setup (one time, James): Cloudflare dashboard > Workers & Pages > tripvibz >
+# Settings > Builds > Deploy hooks > Add (branch: main), then save the URL as
+# the repository secret CF_PAGES_DEPLOY_HOOK. Until the secret exists this
+# workflow does nothing. The hook only starts a normal build of main; it
+# changes no code and no data.
+
+name: Daily rebuild
+
+on:
+  schedule:
+    - cron: "11 10 * * *"   # 6:11 am Eastern (daylight time), after maintenance
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-rebuild
+  cancel-in-progress: true
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HOOK: ${{ secrets.CF_PAGES_DEPLOY_HOOK }}
+    steps:
+      - name: Start a build of main
+        if: env.HOOK != ''
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST "$HOOK")
+          echo "Deploy hook answered HTTP $code" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$code" -ge 200 -a "$code" -lt 300
+      - name: Not set up yet
+        if: env.HOOK == ''
+        run: echo "CF_PAGES_DEPLOY_HOOK is not set; nothing to do (see the comment at the top of this file)." | tee -a "$GITHUB_STEP_SUMMARY"

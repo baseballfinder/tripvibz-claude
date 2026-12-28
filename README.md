@@ -35,6 +35,10 @@ Pre-rendered pages only change when the site rebuilds. Create a Deploy Hook
 in the Pages project, then add a Supabase Database Webhook on `posts` INSERT
 pointing at it, so a new contribution triggers a rebuild.
 
+Until that webhook exists, `.github/workflows/daily-rebuild.yml` calls the
+same Deploy Hook once a day (secret `CF_PAGES_DEPLOY_HOOK`), so new takes and
+the year in search titles reach the HTML within a day.
+
 ## Content fixture
 
 `content.fixture.json` is a gitignored local snapshot used only when
