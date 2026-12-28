@@ -678,6 +678,24 @@ await test("Unknown pages are real 404s; old take links redirect to /t/<id>", as
   assert(!/Disallow: \/thread\.html/.test(robots), "robots.txt must not block thread.html (Google needs to see the redirect)");
 });
 
+await test("No page shows crawlers a fake link: script template links (href=\"${…}\") are hidden, and every inline script still parses", async () => {
+  const { transform } = await import("esbuild");
+  let hidden = 0;
+  const seen = new Set();
+  for (const f of pages) {
+    const h = await readFile(f, "utf8");
+    const bad = h.match(/(?<![.\w-])(?:href|src|action)=["'][^"'\s>]*\$\{[^>]{0,40}/);
+    assert(!bad, `${f}: crawlers will fetch ${bad && bad[0]} as a page`);
+    for (const [, attrs, code] of h.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/g)) {
+      if (/ld\+json/.test(attrs) || !code.trim() || seen.has(code)) continue;
+      seen.add(code);
+      hidden += (code.match(/(?:href|src|action)\\x3d["']/g) || []).length;
+      await transform(code, { loader: "js" });
+    }
+  }
+  assert(hidden > 10, `expected the page scripts' links to be hidden, found ${hidden}`);
+});
+
 await test("Every public page has the site footer with About, Privacy and Terms", async () => {
   assert(await exists("dist/about/index.html"), "about page missing");
   for (const f of pages) {
@@ -821,7 +839,7 @@ await test("Worst-times pages answer the search: titled for weather-by-month sea
     const title = (h.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
     const desc = (h.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
     assert(!titles.has(title), `${c.slug}: duplicate title ${title}`); titles.add(title);
-    if (h.includes('id="tv-climate"')) assert(/^.+ weather by month (&amp;|&) worst time to visit \(\d{4}\)$/.test(title), `${c.slug}: title ${title}`);
+    if (h.includes('id="tv-climate"')) assert(/^.+ weather by month: best (&amp;|&) worst time to visit \(\d{4}\)$/.test(title), `${c.slug}: title ${title}`);
     else if (h.includes('class="cal"')) assert(/^Worst time to visit .+: month-by-month guide \(\d{4}\)$/.test(title), `${c.slug}: title ${title}`);
     if (h.includes('class="cal"')) {
       assert(/^(Best months|Avoid):/.test(desc) && desc.length <= 170, `${c.slug}: description ${desc}`);
@@ -853,6 +871,52 @@ await test("Worst-times pages carry NOAA's weather by month for every city: 12 r
   }
   for (const f of pages.filter(f => /\/(what-not-to-do|what-locals-do)\/index\.html$/.test(f)))
     assert(!(await readFile(f, "utf8")).includes('id="tv-climate"'), `${f}: weather table belongs on worst-times pages only`);
+});
+
+await test("Worst-times pages link to nearby cities' weather pages: up to 4, each an existing, indexable worst-times page with NOAA data, never the page itself", async () => {
+  const N = JSON.parse(await readFile("data/climate/normals.json", "utf8")).cities;
+  for (const c of cities) {
+    const h = await readFile(`dist/${c.slug}/worst-times-to-visit/index.html`, "utf8");
+    const nav = (h.match(/<nav class="nearby" id="tv-nearby-weather"[\s\S]*?<\/nav>/) || [])[0] || "";
+    assert(nav, `${c.slug}: no "Weather by month nearby" links`);
+    const hrefs = [...nav.matchAll(/href="\/([a-z-]+)\/worst-times-to-visit\/"/g)].map(m => m[1]);
+    assert(hrefs.length >= 1 && hrefs.length <= 4, `${c.slug}: expected 1-4 nearby weather links, got ${hrefs.length}`);
+    assert(new Set(hrefs).size === hrefs.length && !hrefs.includes(c.slug), `${c.slug}: duplicate or self link in nearby weather`);
+    for (const s of hrefs) {
+      assert(N[s], `${c.slug}: links to ${s}, which has no NOAA data`);
+      const t = await readFile(`dist/${s}/worst-times-to-visit/index.html`, "utf8");
+      assert(!/name="robots" content="[^"]*noindex/.test(t), `${c.slug}: links to ${s}'s weather page, which is noindex`);
+      const hi = N[s].months.map(m => m[0]);
+      assert(nav.includes(`highs ${Math.min(...hi)}–${Math.max(...hi)}°F`), `${c.slug}: ${s} label doesn't match NOAA highs`);
+    }
+    assert(h.indexOf('id="tv-nearby-weather"') > h.indexOf('id="tv-climate"'), `${c.slug}: nearby weather links belong below the weather table`);
+  }
+  for (const f of pages.filter(f => /\/(what-not-to-do|what-locals-do)\/index\.html$/.test(f)))
+    assert(!(await readFile(f, "utf8")).includes('id="tv-nearby-weather"'), `${f}: nearby weather links belong on worst-times pages only`);
+});
+
+await test("Search titles carry the planning year: this year, or next year from Dec 15", async () => {
+  const now = new Date();
+  const want = now.getFullYear() + (now.getMonth() === 11 && now.getDate() >= 15 ? 1 : 0);
+  let n = 0;
+  for (const f of pages.filter(f => /\/(worst-times-to-visit|what-not-to-do|what-locals-do)\/index\.html$/.test(f))) {
+    const title = ((await readFile(f, "utf8")).match(/<title>([^<]*)<\/title>/) || [])[1] || "";
+    const y = (title.match(/\((\d{4})\)/) || [])[1];
+    if (!y) continue;
+    n++;
+    assert(+y === want, `${f}: title says ${y}, expected ${want}: ${title}`);
+  }
+  assert(n > 20, `expected dated topic-page titles, found ${n}`);
+});
+
+await test("Daily rebuild: the workflow posts to the Pages deploy hook only when the secret is set, read-only, no other secrets", async () => {
+  const y = await readFile(".github/workflows/daily-rebuild.yml", "utf8");
+  assert(/schedule:\s*\n\s*- cron: "[^"]+"/.test(y), "daily-rebuild.yml needs a daily schedule");
+  assert(/permissions:\s*\n\s*contents: read/.test(y), "daily-rebuild.yml must be read-only");
+  const secrets = [...y.matchAll(/secrets\.(\w+)/g)].map(m => m[1]);
+  assert(secrets.length === 1 && secrets[0] === "CF_PAGES_DEPLOY_HOOK", `daily-rebuild.yml should use only CF_PAGES_DEPLOY_HOOK, found ${secrets.join(", ")}`);
+  assert(/if: env\.HOOK != ''/.test(y) && /if: env\.HOOK == ''/.test(y), "daily-rebuild.yml must skip cleanly until the hook secret exists");
+  assert(/--max-time \d+/.test(y), "the deploy-hook call needs a time limit");
 });
 
 await test("Schema snapshot says which migrations it contains, so a test database can be rebuilt from it (tests/db/start.mjs)", async () => {

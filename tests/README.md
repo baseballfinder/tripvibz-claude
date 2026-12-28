@@ -36,8 +36,11 @@ The database lint needs the database URL: `psql "$SUPABASE_DB_URL" -f tests/db-s
 
 | Feature | Automated check | Suite |
 |---|---|---|
+| Weather by month nearby (worst-times pages) | Up to 4 links to nearby cities' worst-times pages, each existing, indexable and with NOAA data, labeled with that city's range of average highs; worst-times pages only; kept across hydration | static, regression |
+| Daily rebuild (`.github/workflows/daily-rebuild.yml`) | Daily schedule, read-only, only the `CF_PAGES_DEPLOY_HOOK` secret, skips until it is set, time-limited call | static, security |
 | Removed cities and blocked areas | Knoxville and Asheville are unpublished and redirect to the cities page; one area rule (file, build, city-request robot, database trigger) with matching numbers; nothing inside a blocked area is published | static, database |
 | Homepage | Headline, every city in the grid, logo, "Ask for your city" link, favicon | e2e |
+| No fake links for crawlers | Links built inside page scripts (`href="${…}"`) are written so crawlers can't mistake them for addresses; scripts still parse and draw the same links | static, e2e, regression |
 | No empty counters (launch) | Home counters written hidden (and the row hidden) under 5 contributors; no "0 true · 0 nope" on built city cards or /t/ pages; vote buttons read "True"/"Nope" until a vote, then "True · 1"; "Reply" instead of "0 replies" | static + e2e |
 | Cities page | Grid, search (incl. no-match message). Speed on a phone (PageSpeed, Nov 2026): the state quick picks are in the HTML exactly as the script draws them, so nothing moves while it loads (no layout shift); cards use their own 3:1 photo tiles (`/assets/city/t/<name>-<hash>-<w>.webp`, 256–720 px, size budget per width) kept a year because the name changes with the photo; only the first row is eager; a search redraw keeps the tiles; the page is in the mobile Lighthouse run | e2e + static + perf + Lighthouse mobile |
 | City search | 16px box (no iPhone zoom), states by name ("Florida"), nicknames (NYC, Philly), Saint/St., typos ("Ashville"), ranked suggestions with Enter and a clear button, ask for a city from the list, quick picks (near you, recently viewed, states); `/api/near` returns only a rounded position and is never cached | e2e + static |
