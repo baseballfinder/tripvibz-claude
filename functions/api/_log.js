@@ -1,6 +1,7 @@
 /**
  * The site log: visits and errors, kept for 30 days in public.site_log so the
- * admin page can show them as they happen (supabase/migrations/20261117190000_site_log.sql).
+ * admin page can show them as they happen (supabase/migrations/20261117190000_site_log.sql;
+ * hotel taps: 20261228210000_site_log_hotel_taps.sql).
  *
  *   visit           a visit started (first page of a browser tab's session)
  *   page            another page in the same visit
@@ -10,6 +11,7 @@
  *   function_error  a Function threw or answered 5xx
  *   slow            a Function took longer than SLOW_MS
  *   not_found       a page that doesn't exist was asked for
+ *   hotel           a hotel link was tapped (message = its campaign label: placement and city)
  *
  * Nothing personal: no IP, no account, no name. The session id is a random id
  * the browser keeps for one tab; place is Cloudflare's rough city.
@@ -20,7 +22,7 @@
 import { SUPABASE_URL } from "../_config.js";
 import { adminHeaders } from "./_supabase.js";
 
-export const KINDS = ["visit", "page", "leave", "error", "request_failed", "function_error", "slow", "not_found"];
+export const KINDS = ["visit", "page", "leave", "error", "request_failed", "function_error", "slow", "not_found", "hotel"];
 export const SLOW_MS = 3000;
 const STORE_TIMEOUT_MS = 2000;
 

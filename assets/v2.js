@@ -255,6 +255,8 @@
     q.mine = optionId;
     var r = await sb.from("question_votes").upsert({ question_id: q.id, user_id: auth.me.id, option_id: optionId }, { onConflict: "question_id,user_id" });
     if (r.error) { console.error(r.error); TV.toast("That vote didn't save"); return false; }
+    // Saved. assets/next-trip.js listens for this on the question page.
+    document.dispatchEvent(new CustomEvent("tv:answered", { detail: { question: q.id } }));
     return true;
   }
 

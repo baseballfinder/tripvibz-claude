@@ -53,7 +53,7 @@ business accounts managing their own posts). People with Instagram use the
 Facebook account it's linked to; the sign-in box says so.
 
 **Monitoring.** `GET /api/health` is for an uptime monitor (200 / 503). Visits and errors (browser errors from the site's
-own scripts, failed saves, Function failures and slow answers, missing pages) are kept for 30 days in `public.site_log` and shown live at the top of `admin.html`;
+own scripts, failed saves, Function failures and slow answers, missing pages) and taps on hotel links are kept for 30 days in `public.site_log` and shown live at the top of `admin.html`;
 the browser reports through `functions/api/log.js`, the server through `functions/_middleware.js`, and the important ones are pushed to the ntfy topic (`NTFY_TOPIC`) by `functions/api/_notify.js`.
 Storing needs `SUPABASE_SERVICE_ROLE_KEY` in Cloudflare (the same secret the Local badge check uses); without it the pushes still go out and nothing is stored;
 calendar suggestions by `functions/api/event.js`. Pending calendar entries are reviewed in `admin.html`.

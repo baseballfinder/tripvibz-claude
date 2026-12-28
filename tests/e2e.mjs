@@ -437,7 +437,7 @@ await test("Answer links (email buttons): /<city>/add/?q=&a= records that answer
   // After that first answer the city's email box sits under the questions, and a sign-up from it
   // carries where it was and the email's campaign, so Kit can tell an email's sign-ups apart.
   assert(await page.locator("#add-signup [data-signup]").count() === 1, "the email sign-up box should show under the questions after the first answer");
-  await page.locator(`#qlist .qa:nth-child(2) .qopt`).first().click(); await page.waitForTimeout(400);
+  await page.locator("#qlist .qa").nth(1).locator(".qopt").first().click(); await page.waitForTimeout(400);
   assert(await page.locator("#add-signup [data-signup]").count() === 1, "the sign-up box should stay (once) when another question is answered");
   before = writes.length;
   await page.fill("#add-signup input[type=email]", "test@example.com");
@@ -452,6 +452,44 @@ await test("Answer links (email buttons): /<city>/add/?q=&a= records that answer
   await go(`/nashville/add/?q=${qsLive[1].id}&a=not-an-option`); await page.waitForTimeout(600);
   assert(!writes.slice(before).some(w => w.table === "question_votes" && w.body.question_id === qsLive[1].id), "an unknown answer must not be recorded");
   assert((await page.locator("#qlist .qa h2").first().textContent()).trim() === qsLive[1].prompt, "the linked question should still lead");
+});
+
+await test("Going somewhere next?: nothing before an answer; after the first one, a block under that question offers hotels in other cities for the dates picked, survives the next answers, and lists every city on request", async () => {
+  await go("/savannah/add/");
+  assert(await page.locator("#next-trip").count() === 0, "the hotel block must wait for an answer");
+  const cards = page.locator("#qlist .qa");
+  await cards.first().locator(".qopt").first().click(); await page.waitForTimeout(500);
+  const box = page.locator("#next-trip");
+  assert(await box.count() === 1 && await page.locator("#qlist > .qa:first-child + #next-trip").count() === 1, "the block should sit right under the question just answered");
+  assert(await cards.first().locator(".why-box").count() === 1 && await page.locator("#next-trip ~ #add-signup, #qlist ~ #add-signup").count() === 1, "the why box and the email box stay where they were");
+  const chips = await box.locator(".chip").allTextContents();
+  assert(chips.length === 4 && chips[3] === "All cities" && !chips.includes("Savannah"), `three other cities and All cities expected: ${chips}`);
+  assert(/Paid links: TripVibz may earn a commission/.test(await box.textContent()) && await box.locator("a:visible").count() === 0, "says the links are paid; no hotel link before a city is picked");
+  await box.locator('[data-nx="new-orleans"]').click();
+  const link = async () => new URL(await box.locator("a.nx-go").getAttribute("href"));
+  let u = await link();
+  assert(u.hostname === "www.stay22.com" && u.searchParams.get("aid") === "tripvibz" && u.searchParams.get("campaign") === "tripvibz_next_trip_new_orleans" && u.searchParams.get("address") === "New Orleans, LA", `hotel link: ${u}`);
+  assert(u.searchParams.get("checkin") > new Date().toISOString().slice(0, 10) && u.searchParams.get("checkout") > u.searchParams.get("checkin"), `dates: ${u}`);
+  const a = box.locator("a.nx-go");
+  assert(/See hotels in New Orleans/.test(await a.textContent()) && await a.getAttribute("target") === "_blank" && /sponsored/.test(await a.getAttribute("rel")) && /noopener/.test(await a.getAttribute("rel")), "the link should name the city, open a new tab and be marked sponsored");
+  // Their dates go into the link; a check-out before check-in moves to the next night.
+  const day = n => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  await box.locator('[name="checkin"]').fill(day(90)); u = await link();
+  assert(u.searchParams.get("checkin") === day(90) && u.searchParams.get("checkout") === day(91), `picked check-in should reach the link: ${u}`);
+  await box.locator('[name="checkout"]').fill(day(95)); u = await link();
+  assert(u.searchParams.get("checkout") === day(95), `picked check-out should reach the link: ${u}`);
+  assert(await box.locator('[name="checkin"]').evaluate(e => parseFloat(getComputedStyle(e).fontSize)) >= 16, "date boxes under 16px make iPhones zoom in");
+  // The next answer redraws the questions; the block, its city and its dates stay, once.
+  await cards.nth(1).locator(".qopt").first().click(); await page.waitForTimeout(500);
+  assert(await box.count() === 1 && await page.locator("#qlist > .qa:first-child + #next-trip").count() === 1 && (await link()).searchParams.get("checkin") === day(90), "a second answer must not move, repeat or reset the block");
+  // All cities: every live city except this one, each a working link.
+  await box.locator("[data-nx-all]").click();
+  await box.locator("select").waitFor({ timeout: 5000 });
+  const opts = await box.locator("select option").evaluateAll(o => o.map(x => x.value).filter(Boolean));
+  assert(opts.length === cities.length - 1 && !opts.includes("savannah"), `the list has ${opts.length} cities, expected ${cities.length - 1}`);
+  await box.locator("select").selectOption("chicago"); u = await link();
+  assert(u.searchParams.get("campaign") === "tripvibz_next_trip_chicago" && u.searchParams.get("address") === "Chicago, IL" && u.searchParams.get("checkin") === day(90), `a listed city should keep the dates: ${u}`);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the block makes the page scroll sideways on a phone");
 });
 
 await test("Add page: ?kind= from a topic page puts matching questions first; suggesting a question goes to review as a pending take with a topic", async () => {
@@ -999,6 +1037,7 @@ await test("Admin live site log: hidden until the admin check passes; visits wit
     { id: 1, at: ago(900), kind: "visit", session_id: "aaaaaaaa1111", path: "/miami/", source: 'Bing · searched "miami in july"', place: "Tampa, FL, US", device: "phone" },
     { id: 2, at: ago(860), kind: "page", session_id: "aaaaaaaa1111", path: "/miami/add/", device: "phone", place: "Tampa, FL, US" },
     { id: 3, at: ago(850), kind: "request_failed", session_id: "aaaaaaaa1111", path: "/miami/add/", detail: "POST question_votes", status: 403, message: "new row violates row-level security policy", device: "phone" },
+    { id: 39, at: ago(845), kind: "hotel", session_id: "aaaaaaaa1111", path: "/miami/add/", message: "tripvibz_next_trip_savannah", device: "phone" },
     { id: 40, at: ago(840), kind: "leave", session_id: "aaaaaaaa1111", path: "/miami/add/", ms: 20000, device: "phone", detail: "https://clarity.microsoft.com/player/xpi9uwoqof/u1abc/s1def" },
     { id: 4, at: ago(600), kind: "not_found", session_id: null, path: "/boston/", source: "/cities/", device: "desktop", status: 404 },
     { id: 5, at: ago(500), kind: "visit", session_id: "bot000000001", path: "/", source: "Direct", device: "bot" },
@@ -1047,7 +1086,8 @@ await test("Admin live site log: hidden until the admin check passes; visits wit
     const t = await rows.first().textContent();
     assert(/Bing · searched "miami in july"/.test(t) && /Tampa, FL, US/.test(t) && /Phone/.test(t) && /\/miami\/ → \/miami\/add\//.test(t) && /2 pages/.test(t) && /1 error/.test(t), `visit row: ${t}`);
     const nums = await box.locator(".lg-nums").textContent();
-    assert(/1visits/.test(nums) && /1errors/.test(nums) && /1pages not found/.test(nums) && /0on the site now/.test(nums), `numbers: ${nums}`);
+    assert(/1visits/.test(nums) && /1errors/.test(nums) && /1pages not found/.test(nums) && /0on the site now/.test(nums) && /1hotel taps/.test(nums), `numbers: ${nums}`);
+    assert(/1 hotel tap/.test(t) && /Hotel links tapped: next trip savannah/.test(t), `the visit should show its hotel tap: ${t}`);
     // Updating in place. Before the next check: scroll down inside the list, open the device dropdown, and tag what is on screen.
     await a.p.evaluate(() => {
       const list = document.querySelector("#sitelog .lg-list");

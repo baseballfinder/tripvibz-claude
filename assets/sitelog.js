@@ -40,7 +40,7 @@
     rows.slice().sort(function (a, b) { return a.id - b.id; }).forEach(function (r) {
       if (!r.session_id) return;
       var at = Date.parse(r.at);
-      var v = by[r.session_id] || (by[r.session_id] = { id: r.session_id, start: at, last: at, landing: null, source: null, place: null, device: null, pages: [], errors: 0, complete: false });
+      var v = by[r.session_id] || (by[r.session_id] = { id: r.session_id, start: at, last: at, landing: null, source: null, place: null, device: null, pages: [], hotels: [], errors: 0, complete: false });
       v.last = Math.max(v.last, at); v.start = Math.min(v.start, at);
       if (!v.seen) v.seen = r.path;   // for a visit whose opening rows are older than the period on screen
       if (r.place && !v.place) v.place = r.place;
@@ -54,10 +54,14 @@
       // A recording address arrives on the visit row (imported visits) or on a leave row (live visits).
       if ((r.kind === "visit" || r.kind === "leave") && typeof r.detail === "string" && r.detail.indexOf(CLARITY_PLAYER) === 0) v.recording = r.detail;
       if (r.kind === "visit" || r.kind === "page") { if (v.pages[v.pages.length - 1] !== r.path) v.pages.push(r.path); if (!v.landing) v.landing = r.path; }
+      if (r.kind === "hotel") v.hotels.push(hotelLabel(r.message));
       if (ERROR_KINDS.indexOf(r.kind) >= 0 && r.kind !== "slow") v.errors++;
     });
     return Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return b.last - a.last; });
   }
+
+  /** "tripvibz_next_trip_new_orleans" -> "next trip new orleans". */
+  function hotelLabel(label) { return String(label || "").replace(/^tripvibz_/, "").replace(/_/g, " ") || "no label"; }
 
   /** "Tampa, FL, US" -> { city, region, country }. Cloudflare leaves out what it doesn't know. */
   function parsePlace(place) {
@@ -112,7 +116,8 @@
       now: visits.filter(function (v) { return now - v.last <= ACTIVE_MS && v.device !== "bot"; }).length,
       visits: visits.filter(function (v) { return v.device !== "bot"; }).length,
       errors: rows.filter(function (r) { return ERROR_KINDS.indexOf(r.kind) >= 0 && r.kind !== "slow" && r.kind !== "not_found"; }).length,
-      missing: rows.filter(function (r) { return r.kind === "not_found"; }).length
+      missing: rows.filter(function (r) { return r.kind === "not_found"; }).length,
+      hotels: rows.filter(function (r) { return r.kind === "hotel" && r.device !== "bot"; }).length
     };
   }
 
@@ -131,9 +136,11 @@
       '<span class="lg-pill">' + esc(DEVICE_LABEL[v.device] || "Unknown device") + "</span>" +
       (v.place ? '<span class="lg-where">' + esc(v.place) + "</span>" : "") +
       (v.imported ? '<span class="lg-pill">From Clarity</span>' : "") +
+      (v.hotels.length ? '<span class="lg-pill live">' + v.hotels.length + (v.hotels.length === 1 ? " hotel tap" : " hotel taps") + "</span>" : "") +
       (v.errors ? '<span class="lg-pill err">' + v.errors + (v.errors === 1 ? " error" : " errors") + "</span>" : "") + "</div>" +
       '<div class="lg-main">' + (v.complete ? "From <b>" + esc(v.source) + "</b>" : "Started before this list begins") + "</div>" +
       '<div class="lg-trail">' + (v.pages.length ? v.pages : [v.seen]).map(function (p) { return '<a href="' + esc(p) + '" target="_blank" rel="noopener">' + esc(p) + "</a>"; }).join(" → ") + "</div>" +
+      (v.hotels.length ? '<div class="lg-main">Hotel links tapped: ' + esc(v.hotels.join(", ")) + "</div>" : "") +
       '<div class="lg-meta">' + (v.pages.length ? v.pages.length + (v.pages.length === 1 ? " page" : " pages") + " · " : "") + (len < 1000 ? "less than a second so far" : duration(len) + " on the site") +
       (v.recording ? ' · <a href="' + esc(v.recording) + '" target="_blank" rel="noopener">Watch the Clarity recording</a>' +
         // Clarity needs time to prepare a recording after the visit ends; until then its player shows nothing.
@@ -187,7 +194,7 @@
       patch("head", '<h2>Live site log</h2>' +
         '<span class="lg-state ' + (failing ? "bad" : paused ? "" : "on") + '">' + (failing ? "Can't reach the log: " + esc(failing) : paused ? "Paused" : "Live · checks every 5 seconds") + "</span>" +
         '<button data-lg="pause">' + (paused ? "Resume" : "Pause") + "</button>");
-      patch("nums", "<div><b>" + s.now + "</b>on the site now</div><div><b>" + s.visits + "</b>visits</div><div><b>" + s.errors + "</b>errors</div><div><b>" + s.missing + "</b>pages not found</div>");
+      patch("nums", "<div><b>" + s.now + "</b>on the site now</div><div><b>" + s.visits + "</b>visits</div><div><b>" + s.errors + "</b>errors</div><div><b>" + s.missing + "</b>pages not found</div><div><b>" + s.hotels + "</b>hotel taps</div>");
       patch("tools", '<button data-lg="visits" aria-pressed="' + (view === "visits") + '">Visits (' + visits.length + ")</button>" +
         '<button data-lg="errors" aria-pressed="' + (view === "errors") + '">Errors and missing pages (' + errs.length + ")</button>" +
         '<select data-lg="range" aria-label="How far back">' + RANGES.map(function (r) { return '<option value="' + r[0] + '"' + (r[0] === range ? " selected" : "") + ">" + r[1] + "</option>"; }).join("") + "</select>" +
