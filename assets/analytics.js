@@ -24,13 +24,14 @@
   }
 
   /* ---- site log → the admin page's live list and James's phone (functions/api/log.js) ----
-     Four things are reported, each as one small beacon:
+     Five things are reported, each as one small beacon:
        page            every page opened; the first of a tab's visit also says where it came from
        leave           how long the page was open
        error           an error thrown by this site's own scripts (the function checks the stack)
        request_failed  a save, or a request to our API or database, that was refused or never answered
+       hotel           a hotel link was tapped: which placement and city (the link's campaign label)
      No account, name or IP goes along: the visit id is a random string kept in
-     this tab only. Capped per page view: 3 errors, 5 failed requests. */
+     this tab only. Capped per page view: 3 errors, 5 failed requests, 10 hotel taps. */
   (function () {
     var LOG = "/api/log", SUPA = "nkxorlktzbgwqnfwmuus.supabase.co";
     // The admin page can switch the log off for the browser it is open in
@@ -76,6 +77,24 @@
       } catch (e) { /* cookies blocked */ }
       send({ k: "leave", ms: Date.now() - opened, rec: rec });
     });
+
+    // Hotel links, wherever they are on the page (cards, takes, map pins, the next-trip block).
+    // Capture phase: the map keeps its clicks to itself. Taps inside the partner's own embedded
+    // map can't be seen from here.
+    var taps = 0;
+    function hotelTap(e) {
+      if (e.type === "auxclick" && e.button !== 1) return;   // middle click opens a tab; right click doesn't
+      var a = e.target && e.target.closest && e.target.closest("a[href]"), u;
+      if (!a || taps >= 10) return;
+      try { u = new URL(a.href, location.href); } catch (err) { return; }
+      if (!/(^|\.)stay22\.com$/.test(u.hostname)) return;
+      taps++;
+      var label = String(u.searchParams.get("campaign") || "").slice(0, 100);
+      send({ k: "hotel", label: label });
+      if (window.gtag) window.gtag("event", "hotel_tap", { label: label });
+    }
+    window.addEventListener("click", hotelTap, true);
+    window.addEventListener("auxclick", hotelTap, true);
 
     // Errors: each message once.
     var sent = {}, n = 0;

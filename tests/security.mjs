@@ -381,6 +381,12 @@ await test("/api/log: bots, other sites' pages, foreign scripts' errors and malf
   assert(own.row.kind === "error" && own.row.message.length === 300 && own.row.detail.length <= 800 && own.pushed, "our own script's error is stored, cut to size, and pushed");
   const fail = await post({ k: "request_failed", sid, path: "/miami/add/", target: "POST question_votes", status: 403, msg: "new row violates row-level security policy" });
   assert(fail.row.kind === "request_failed" && fail.row.detail === "POST question_votes" && fail.row.status === 403 && fail.pushed, "a failed save is stored and pushed");
+  const tap = await post({ k: "hotel", sid, path: "/miami/add/", label: "tripvibz_next_trip_savannah", to: "https://x.example/" });
+  assert(tap.row.kind === "hotel" && tap.row.message === "tripvibz_next_trip_savannah" && tap.row.session_id === sid && tap.row.detail === null && !tap.pushed, `a hotel tap is stored with its label and not pushed: ${JSON.stringify(tap)}`);
+  for (const bad of ["miamitake_guide_miami", "tripvibz_<script>", "tripvibz_next-trip_miami", "tripvibz_" + "x".repeat(200), 42, null]) {
+    const r = await post({ k: "hotel", sid, path: "/miami/", label: bad });
+    assert(r.row.kind === "hotel" && r.row.message === null, `a label that isn't one of ours (${bad}) must not be stored`);
+  }
   const big = await post(null, { raw: JSON.stringify({ k: "page", sid, path: "/miami/", pad: "x".repeat(5000) }) });
   assert(big.calls === 0, "a body over 2 KB is cut, no longer parses, and is dropped");
   const nosid = await post({ k: "page", first: true, sid: "'; drop table site_log;--", path: "/miami/" });

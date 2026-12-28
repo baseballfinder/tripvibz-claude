@@ -5,14 +5,15 @@
  *   { k: "leave", sid, path, ms, rec }             left the page after ms; rec = the visit's Clarity recording ids
  *   { k: "error", sid, path, msg, src, stack }     a script error
  *   { k: "request_failed", sid, path, target, status, msg }   a save or request was refused or unanswered
+ *   { k: "hotel", sid, path, label }               a hotel link was tapped; label = the link's campaign (placement and city)
  *
  * Each becomes a row in the site log (./_log.js) and, for visits and errors, a
  * phone notification (./_notify.js). Always answers 204 with nothing in it.
  *
  * Abuse limits: body ≤ 2 KB, every field cut to a fixed length, posts from
  * another site's pages and from bots dropped, errors only when raised by this
- * site's own scripts, and the page caps itself (3 errors and 5 failed requests
- * per page view, one visit per tab).
+ * site's own scripts, and the page caps itself (3 errors, 5 failed requests and
+ * 10 hotel taps per page view, one visit per tab).
  */
 import { device, sourceOf, BOT } from "./_log.js";
 import { record } from "./_notify.js";
@@ -54,6 +55,9 @@ export async function onRequestPost(context) {
     const target = String(d.target || "").slice(0, 160);
     if (!/^[A-Z]{3,7} [\w./:-]+$/.test(target)) return done();   // "POST question_votes", "POST /api/take"
     entry = { ...base, kind: "request_failed", detail: target, status: d.status, message: String(d.msg || "").slice(0, 300) };
+  } else if (d.k === "hotel") {
+    // Our own labels only (assets/v2.js s22campaign); a tap on a link without one still counts.
+    entry = { ...base, kind: "hotel", message: typeof d.label === "string" && /^tripvibz_[a-z0-9_]{1,80}$/.test(d.label) ? d.label : null };
   }
   if (!entry) return done();
   context.waitUntil(record(env, request, entry));

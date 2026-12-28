@@ -55,7 +55,7 @@ export function pushFor(e) {
       return e.source && e.source.startsWith("/") && e.device !== "bot"
         ? { title: `Broken link: ${e.path}`, message: `Linked from ${e.source}${near}`, click: SITE + e.source, tags: "link", priority: 2 } : null;
     default:
-      return null;   // page, leave, slow: in the admin log only
+      return null;   // page, leave, slow, hotel: in the admin log only
   }
 }
 

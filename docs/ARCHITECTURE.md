@@ -97,7 +97,7 @@ piece moves to its own long-running service (see section 1).
 - *Is it up?* `/api/health` checks the site and the database. An uptime
   monitor must watch it and alert (not yet set up).
 - *Is it erroring?* Browser errors, failed saves, Function failures, slow
-  Function responses and missing pages go to the site log (`public.site_log`,
+  Function responses, missing pages and hotel-link taps go to the site log (`public.site_log`,
   written by `functions/api/_log.js`, kept 30 days) and the important ones to
   your phone. The browser reports through `/api/log`; `functions/_middleware.js`
   watches every server response. The admin page shows the log live. An entry

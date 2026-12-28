@@ -269,7 +269,14 @@ await test("Site log, server side: what each kind stores and pushes; bots, scann
   const cols = [...mig.match(/create table if not exists public\.site_log \(([\s\S]*?)\n\);/)[1].matchAll(/^\s+(\w+)\s/gm)].map(m => m[1]);
   assert(Object.keys(row).every(k => cols.includes(k)), `clean() returns a field the table lacks: ${Object.keys(row).filter(k => !cols.includes(k))}`);
   assert(!cols.some(c => /ip|user|email|name|agent/.test(c)), `site_log must hold nothing personal; columns: ${cols}`);
-  for (const k of log.KINDS) assert(mig.includes(`'${k}'`), `kind ${k} is not allowed by the table`);
+  // The newest migration that sets the table's list of kinds is the one in force.
+  const kindLists = [];
+  for (const f of (await readdir("supabase/migrations")).filter(f => f.endsWith(".sql")).sort()) {
+    const sql = await readFile(join("supabase/migrations", f), "utf8");
+    if (/public\.site_log/.test(sql)) for (const m of sql.matchAll(/check \(kind in \(([^)]*)\)\)/g)) kindLists.push([...m[1].matchAll(/'(\w+)'/g)].map(x => x[1]));
+  }
+  assert(kindLists.length >= 2, "expected the site log's list of kinds in its migrations");
+  assert(kindLists.pop().sort().join() === log.KINDS.slice().sort().join(), "the logger's kinds and the table's allowed kinds differ");
   assert(log.clean({ kind: "nonsense", path: "/" }) === null && log.clean({ kind: "page", path: "javascript:alert(1)" }) === null, "a made-up kind or a non-path must be dropped");
   assert(log.clean({ kind: "page", path: "/", session_id: "DROP TABLE" }).session_id === null, "a malformed session id must be dropped");
 
@@ -283,7 +290,7 @@ await test("Site log, server side: what each kind stores and pushes; bots, scann
   // which kinds buzz the phone
   const push = e => note.pushFor({ path: "/miami/", device: "phone", place: "Tampa, FL, US", ...e });
   assert(push({ kind: "visit", source: "Google" }).title === "New visit: /miami/" && /From Google\nPhone near Tampa/.test(push({ kind: "visit", source: "Google" }).message), "visit push wording");
-  assert(push({ kind: "visit", device: "bot" }) === null && push({ kind: "page" }) === null && push({ kind: "leave" }) === null && push({ kind: "slow" }) === null, "bots, page views, leaves and slow answers are stored, not pushed");
+  assert(push({ kind: "visit", device: "bot" }) === null && push({ kind: "page" }) === null && push({ kind: "leave" }) === null && push({ kind: "slow" }) === null && push({ kind: "hotel", message: "tripvibz_next_trip_miami" }) === null, "bots, page views, leaves, slow answers and hotel taps are stored, not pushed");
   assert(push({ kind: "error", message: "boom" }) && push({ kind: "function_error", message: "boom" }) && push({ kind: "request_failed", detail: "POST votes", status: 403 }), "errors must push");
   assert(/POST votes answered 403/.test(push({ kind: "request_failed", detail: "POST votes", status: 403 }).message) && /got no answer/.test(push({ kind: "request_failed", detail: "POST votes", status: 0 }).message), "failed-save wording");
   assert(push({ kind: "not_found", source: "/miami/" }) && push({ kind: "not_found", source: "evil.example" }) === null && push({ kind: "not_found", source: null }) === null, "only a broken link on TripVibz itself pushes");
@@ -322,6 +329,7 @@ await test("Site log, server side: what each kind stores and pushes; bots, scann
   const maint = await readFile(".github/workflows/maintenance.yml", "utf8");
   assert(/delete from public\.site_log where at < now\(\) - interval '30 days'/.test(maint), "the nightly job must delete site log entries after 30 days");
   const privacy = (await readFile("privacy/index.html", "utf8")).replace(/<[^>]+>/g, " ");
+  assert(/which hotel links you tap/.test(privacy), "Privacy must say the site log records hotel-link taps");
   assert(/visit and error log/.test(privacy) && /deleted after 30 days/.test(privacy) && /no IP address/.test(privacy), "Privacy must describe the site log and its 30 days");
   assert(/enable row level security/.test(mig) && !/create policy/i.test(mig) && /revoke all on public\.site_log from public, anon, authenticated/.test(mig) && !/grant[^;]*on public\.site_log[^;]*to[^;]*(anon|authenticated)/i.test(mig.replace(/--.*$/gm, "")),
     "site_log: no policy and no grant for visitors or signed-in people");
@@ -407,8 +415,23 @@ await test("Site log, browser side: one visit per tab, page trail, time on page,
   await settle();
   assert(p.beacons.filter(b => b.k === "request_failed").length === 5, "at most five failed requests per page view");
 
+  // hotel links: a tap or a middle click on a partner link, with its campaign label; nothing for any other link
+  const hotel = href => ({ target: { closest: sel => (sel === "a[href]" && href ? { href } : null) } });
+  p = open({ path: "/miami/add/" });
+  p.fire("click", hotel("https://www.stay22.com/allez/roam?aid=tripvibz&address=Savannah%2C+GA&campaign=tripvibz_next_trip_savannah"));
+  p.fire("auxclick", { ...hotel("https://www.stay22.com/allez/roam?aid=tripvibz&campaign=tripvibz_top3_miami"), button: 1 });
+  p.fire("auxclick", { ...hotel("https://www.stay22.com/allez/roam?aid=tripvibz&campaign=tripvibz_top3_miami"), button: 2 });
+  for (const other of ["https://www.tripvibz.com/miami/", "https://stay22.com.evil.example/?campaign=x", "mailto:hello@tripvibz.com", ""]) p.fire("click", hotel(other));
+  p.fire("click", { target: null });
+  const taps = p.beacons.filter(b => b.k === "hotel");
+  assert(taps.length === 2 && taps[0].label === "tripvibz_next_trip_savannah" && taps[1].label === "tripvibz_top3_miami" && taps[0].path === "/miami/add/" && taps[0].sid === p.beacons[0].sid, `hotel taps: ${JSON.stringify(taps)}`);
+  assert(!JSON.stringify(taps).includes("address"), "only the link's label goes into the log, not where it leads or for which dates");
+  for (let i = 0; i < 20; i++) p.fire("click", hotel("https://www.stay22.com/allez/roam?campaign=tripvibz_guide_miami"));
+  assert(p.beacons.filter(b => b.k === "hotel").length === 10, "at most ten hotel taps per page view");
+
   // the admin page's switch
   p = open({ local: new Map([["tv_nolog", "1"]]), respond: async () => new Response("{}", { status: 500 }) });
+  p.fire("click", hotel("https://www.stay22.com/allez/roam?campaign=tripvibz_guide_miami"));
   p.fire("error", { message: "x", filename: "https://www.tripvibz.com/assets/tv.js" });
   await p.window.fetch(`${SB}/rest/v1/votes`, { method: "POST" }); await settle();
   assert(p.beacons.length === 0, "with 'Leave out this browser's visits' on, nothing is sent");
@@ -432,6 +455,12 @@ await test("Site log, browser side: one visit per tab, page trail, time on page,
   assert(a.source === "Google" && a.pages.join(" > ") === "/miami/ > /miami/add/" && a.errors === 1 && a.last - a.start === 95000 && a.place === "Tampa, FL, US", JSON.stringify(a));
   const sum = L.summary(rows, t0 + 398 * 1000);   // 303 s after the first visit's last row, 298 s after the second's
   assert(sum.visits === 2 && sum.errors === 1 && sum.missing === 1 && sum.now === 1, `summary (bots left out; "now" = active in the last 5 minutes): ${JSON.stringify(sum)}`);
+  // Hotel taps show on their visit and in the numbers, bots left out, and a label is escaped like everything else.
+  const tapRows = rows.concat([{ id: 8, at: at(90), kind: "hotel", session_id: "aaaaaaaa", path: "/miami/add/", message: "tripvibz_next_trip_new_orleans", device: "phone" },
+    { id: 9, at: at(92), kind: "hotel", session_id: "aaaaaaaa", path: "/miami/", message: null, device: "phone" }, { id: 10, at: at(125), kind: "hotel", session_id: "cccccccc", path: "/", message: "<b>x</b>", device: "bot" }]);
+  const tapped = L.groupVisits(tapRows).find(v => v.id === "aaaaaaaa"), tapHtml = L.visitHtml(tapped, t0);
+  assert(L.summary(tapRows, t0).hotels === 2 && tapped.errors === 1 && tapped.pages.length === 2 && /2 hotel taps/.test(tapHtml) && /Hotel links tapped: next trip new orleans, no label/.test(tapHtml), `hotel taps on the admin page: ${tapHtml}`);
+  assert(!L.visitHtml(L.groupVisits(tapRows).find(v => v.id === "cccccccc"), t0).includes("<b>x</b>") && !/hotel tap/i.test(L.visitHtml(a, t0)), "a tap's label is escaped, and a visit without taps says nothing about them");
   // A visit loaded from Clarity says so and links its recording; a live visit links the recording its leave row brought;
   // any other address in that field is not turned into a link.
   const PLAYER = "https://clarity.microsoft.com/player/xpi9uwoqof/";
@@ -735,6 +764,35 @@ await test("Stay22: TripVibz's own affiliate ID, never Miami Take's; campaign la
   for (const f of pages) assert(!/aid=miamitake|STAY22_AID = "miamitake"/i.test(await readFile(f, "utf8")), `${f}: Miami Take's Stay22 ID`);
   assert(/\.replace\(\/-\/g, "_"\)/.test(v2), "campaign labels must not contain hyphens (Stay22 splits on them)");
   for (const f of ["assets/city.js", "article.html"]) assert((await readFile(f, "utf8")).includes("stay22MapHtml"), `${f}: hotel map missing`);
+});
+
+await test("Going somewhere next?: suggests three live cities other than the one on screen, starts on a future Friday, refuses dates that make no sense, says the links are paid, and waits for a saved answer", async () => {
+  const vm = await import("node:vm");
+  const ctx = { window: {}, document: { getElementById: () => null }, Date, String, Array };
+  vm.runInNewContext(await readFile("assets/next-trip.js", "utf8"), ctx);
+  const N = ctx.window.TVNextTrip;
+  const live = (await api("cities?select=slug,name,state")).filter(c => !REMOVED[c.slug]);
+  for (const s of N.SUGGESTED) assert(live.some(c => c.slug === s.slug && c.name === s.name && c.state === s.state), `suggested city ${s.name}, ${s.state} (${s.slug}) isn't on the site under that name`);
+  for (const slug of ["miami", ...N.SUGGESTED.map(s => s.slug)]) {
+    const s = N.suggestions(slug);
+    assert(s.length === 3 && !s.some(c => c.slug === slug), `${slug}: expected three other cities, got ${s.map(c => c.slug)}`);
+    const h = N.blockHtml(slug);
+    assert((h.match(/data-nx="/g) || []).length === 3 && /All cities/.test(h) && /Paid links: TripVibz may earn a commission when you book\./.test(h) && !/<a /.test(h), `${slug}: block markup: ${h}`);
+  }
+  // Friday to Monday, three to four weeks out, across a year end and a clock change.
+  for (const [y, m, d, want] of [[2027, 0, 12, "2027-02-05 2027-02-08"], [2026, 11, 28, "2027-01-22 2027-01-25"], [2027, 1, 19, "2027-03-12 2027-03-15"]]) {
+    const got = N.startDates(new Date(y, m, d, 23, 30));
+    assert(`${got.checkin} ${got.checkout}` === want, `dates from ${y}-${m + 1}-${d}: ${got.checkin} to ${got.checkout}, expected ${want}`);
+  }
+  const clean = (a, b) => { const r = N.cleanDates({ checkin: a, checkout: b }, "2027-01-12"); return r && `${r.checkin} ${r.checkout}`; };
+  assert(clean("2027-02-05", "2027-02-08") === "2027-02-05 2027-02-08" && clean("2027-02-28", "2027-02-20") === "2027-02-28 2027-03-01" && clean("2027-02-05", "") === "2027-02-05 2027-02-06", "check-out moves to the night after check-in when it isn't later");
+  assert(clean("2027-01-11", "2027-01-13") === null && clean("", "2027-02-08") === null, "a past or missing check-in is refused");
+  // Only the question page loads it, and only a vote that saved announces itself.
+  const withIt = [];
+  for (const f of pages) if (/\/assets\/next-trip\.js/.test(await readFile(f, "utf8"))) withIt.push(f);
+  assert(withIt.length >= cities.length && withIt.every(f => /(^|\/)add(\/index)?\.html$/.test(f)), `next-trip.js belongs on question pages only: ${withIt.filter(f => !/(^|\/)add(\/index)?\.html$/.test(f)).slice(0, 3)}`);
+  const v2 = await readFile("assets/v2.js", "utf8"), ans = v2.slice(v2.indexOf("async function answer("), v2.indexOf("function qOptionsHtml("));
+  assert(ans.indexOf("tv:answered") > ans.indexOf("if (r.error)"), "the answer must be saved before the page hears about it");
 });
 
 await test("Old UI is gone (no Cosign / Add to this article)", async () => {
@@ -1266,7 +1324,7 @@ await test("Info pages follow the features: Privacy covers every outside service
     for (const re of RETIRED) assert(!re.test(txt), `${f}: retired wording ${re}`);
   }
   // 4. About lists the main features (add one here when a feature ships).
-  for (const k of ["Questions.", "Takes.", "Suggest it", "top 3 restaurants", "The Guide.", "Vibes.", "Local badges.", "month-by-month calendar", "Well-rated hotels"])
+  for (const k of ["Questions.", "Takes.", "Suggest it", "top 3 restaurants", "The Guide.", "Vibes.", "Local badges.", "month-by-month calendar", "Well-rated hotels", "Going somewhere next?"])
     assert(about.includes(k), `About page doesn't describe: ${k}`);
   // 5. Outside services the page scripts load on their own (not in the CSP host list): the Guide's map tiles.
   const guideSrc = await readFile("assets/guide.js", "utf8");
